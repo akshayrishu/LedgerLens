@@ -1,0 +1,279 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String    @id @default(cuid())
+  name           String?
+  email          String?   @unique
+  emailVerified  DateTime?
+  image          String?
+  hashedPassword String?
+  firmName       String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  accounts           Account[]
+  sessions           Session[]
+  invoiceUploads     InvoiceUpload[]
+  gstr2bImports      Gstr2bImport[]
+  reconciliationRuns     ReconciliationRun[]
+  supplierFollowUps      SupplierFollowUp[]
+  invoiceCategories      InvoiceCategory[]
+  invoiceClassifications InvoiceClassification[]
+  vendorContacts         VendorContact[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model InvoiceUpload {
+  id           String   @id @default(cuid())
+  userId       String
+  fileName     String
+  fileType     String
+  fileSize     String
+  fileHash     String
+  status       String   // "PARSED" | "LOW_CONFIDENCE" | "FAILED"
+  metadata     String?
+  extractedData Json?
+  clientName    String?  @default("Alpha CA Firm")
+  returnPeriod  String?  @default("Oct 2026")
+  createdAt     DateTime @default(now())
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  classification InvoiceClassification?
+
+  @@index([userId])
+  @@index([fileHash])
+}
+
+model Gstr2bImport {
+  id           String   @id @default(cuid())
+  userId       String
+  fileName     String
+  status       String   // "VALIDATED" | "RECONCILED" | "FAILED" | "PARTIAL"
+  rowCount     Int      @default(0)
+  totalCgst    Float    @default(0)
+  totalSgst    Float    @default(0)
+  totalIgst    Float    @default(0)
+  summaryNote  String?
+  extractedData Json?
+  clientName   String?  @default("Alpha CA Firm")
+  returnPeriod String?  @default("Oct 2026")
+  createdAt    DateTime @default(now())
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+
+model ReconciliationRun {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientName       String
+  returnPeriod     String
+  gstr2bImportId   String
+  invoiceUploadIds String[]
+  matchedCount     Int      @default(0)
+  mismatchCount    Int      @default(0)
+  missingCount     Int      @default(0)
+  booksOnlyCount   Int      @default(0)
+  matchedValue     Float    @default(0)
+  mismatchValue    Float    @default(0)
+  missingValue     Float    @default(0)
+  booksOnlyValue   Float    @default(0)
+  items            ReconciliationItem[]
+  createdAt        DateTime @default(now())
+
+  @@index([userId])
+}
+
+model ReconciliationItem {
+  id                 String   @id @default(cuid())
+  runId              String
+  run                ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  supplierName       String
+  gstin              String
+  invoiceNumber      String?
+  invoiceValue       Float?
+  gstr2bValue        Float?
+  taxDifference      Float    @default(0)
+  matchStatus        String   // MATCHED, VALUE_MISMATCH, IN_BOOKS_ONLY, MISSING_IN_2B
+  flaggedForFollowUp Boolean  @default(false)
+  followUpStatus     String   @default("PENDING") // "PENDING" | "NOTICE_SENT" | "PAYMENT_HELD" | "RESOLVED"
+  resolutionNote     String?
+  lastContactedAt    DateTime?
+  reviewNote         String?
+  reviewedAt         DateTime?
+  reviewedBy         String?
+  createdAt          DateTime @default(now())
+
+  @@index([runId])
+}
+
+model VendorContact {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gstin     String
+  email     String?
+  phone     String?
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, gstin])
+}
+
+model SupplierFollowUp {
+  id                   String    @id @default(cuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reconciliationItemId String?
+  invoiceUploadId      String?
+
+  clientName           String    @default("Alpha CA Firm")
+  returnPeriod         String    @default("Oct 2026")
+  title                String
+  supplierName         String
+  supplierGstin        String
+  supplierEmail        String?
+  invoiceNumber        String?
+  invoiceDate          String?
+  invoiceAmount        Float?
+  purchaseValue        Float?
+  gstr2bValue          Float?
+  discrepancyAmount    Float?
+  reconciliationStatus String?   // "VALUE_MISMATCH" | "IN_BOOKS_ONLY" | "MISSING_IN_2B"
+  categoryId           String?
+  categoryName         String?   // Authoritative human-confirmed category (null => Unclassified)
+  issueCategory        String    // e.g. "MISSING_IN_2B", "TAXABLE_VALUE_MISMATCH", "SGST_MISMATCH", etc.
+  description          String?
+  expectedAction       String?
+  assignedTo           String?
+  priority             String    @default("MEDIUM") // "LOW", "MEDIUM", "HIGH", "CRITICAL"
+  status               String    @default("PENDING") // "PENDING", "IN_PROGRESS", "WAITING_FOR_SUPPLIER", "RESOLVED"
+  dueDate              DateTime?
+  resolvedAt           DateTime?
+  resolutionNotes      String?
+
+  // Discrepancy Recheck & AI Email Draft + CA Approval
+  discrepancyChanged   Boolean   @default(false)
+  recheckStatus        String?   // "UNRESOLVED" | "CHANGED" | "RESOLVED_IN_LATEST_RUN"
+  aiEmailSubject       String?
+  aiEmailBody          String?
+  aiEmailGeneratedAt   DateTime?
+  emailApprovalStatus  String    @default("DRAFT") // "DRAFT" | "APPROVED" | "SENT" | "FAILED"
+  emailApprovedBy      String?
+  emailApprovedAt      DateTime?
+  emailSentAt          DateTime?
+  emailDeliveryError   String?
+
+  communications       Json?     // Array of { id, type, date, channel, message, notes, attachment, sender }
+  activityLog          Json?     // Array of { id, action, timestamp, user, details }
+
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([userId, clientName, returnPeriod])
+  @@index([supplierGstin])
+  @@index([status])
+}
+
+model InvoiceCategory {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientName      String   @default("Alpha CA Firm")
+  name            String
+  description     String?
+  icon            String?  @default("Tag")
+  color           String?  @default("slate")
+  status          String   @default("ACTIVE") // "ACTIVE" | "ARCHIVED"
+  createdBy       String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  classifications InvoiceClassification[]
+
+  @@unique([userId, clientName, name])
+  @@index([userId, clientName])
+  @@index([status])
+}
+
+model InvoiceClassification {
+  id                    String    @id @default(cuid())
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invoiceUploadId       String    @unique
+  invoiceUpload         InvoiceUpload @relation(fields: [invoiceUploadId], references: [id], onDelete: Cascade)
+  clientName            String    @default("Alpha CA Firm")
+  returnPeriod          String    @default("Oct 2026")
+  status                String    @default("NOT_CLASSIFIED") // "NOT_CLASSIFIED" | "SUGGESTED" | "PENDING_REVIEW" | "CONFIRMED" | "MANUALLY_ASSIGNED"
+
+  // AI Suggestion (strictly separate from human-confirmed category)
+  suggestedCategoryId   String?
+  suggestedCategoryName String?
+  suggestionReason      String?
+  suggestionConfidence  String?   // "HIGH" | "MEDIUM" | "LOW" | null
+  supportingInfo        Json?
+  suggestedAt           DateTime?
+
+  // Human Approval
+  confirmedCategoryId   String?
+  confirmedCategory     InvoiceCategory? @relation(fields: [confirmedCategoryId], references: [id], onDelete: SetNull)
+  confirmedCategoryName String?
+  approvedBy            String?
+  approvedAt            DateTime?
+  approvalAction        String?   // "ACCEPTED_SUGGESTION" | "CHANGED_CATEGORY" | "MANUALLY_ASSIGNED" | "REMOVED"
+
+  // Audit History
+  history               Json?
+
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId, clientName, returnPeriod])
+  @@index([confirmedCategoryId])
+  @@index([status])
+}
